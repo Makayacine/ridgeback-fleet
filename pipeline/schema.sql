@@ -21,7 +21,7 @@ create table if not exists raw_telemetry (
 );
 
 -- Clean layer: dropped and rebuilt from raw_telemetry on every run (pipeline/clean.py).
-drop table if exists rejected_rows, driver_daily, machine_daily, readings, machines;
+drop table if exists file_quality, rejected_rows, driver_daily, machine_daily, readings, machines;
 
 create table machines (
     ref_no          text primary key,
@@ -84,4 +84,18 @@ create table rejected_rows (
     reason      text not null,
     primary key (source_file, source_line),
     foreign key (source_file, source_line) references raw_telemetry
+);
+
+-- Data quality per delivered file, from the same run. Feeds the dashboard's data-quality panel.
+create table file_quality (
+    source_file     text primary key,
+    lines           integer not null,           -- lines after the header
+    readings        integer not null,           -- lines kept as readings
+    duplicates      integer not null,           -- lines rejected as a repeat of an earlier line
+    rejected        integer not null,           -- lines rejected for any other reason (see rejected_rows)
+    late_rows       integer not null,           -- readings from before the day the file covers
+    day_first_dates integer not null,           -- lines dated dd/mm/yyyy instead of ISO 8601
+    drivers_filled  integer not null,           -- readings whose blank driver came from the session's Driver Change
+    counter_resets  integer not null,           -- readings where the RunHours counter restarted
+    check (lines = readings + duplicates + rejected)
 );

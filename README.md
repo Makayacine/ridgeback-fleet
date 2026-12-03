@@ -11,7 +11,7 @@ Create a GitHub repo from the contents of this folder and do all your work there
 ## Checklist
 
 - [x] **Task 1.** Cleaning code and a data model
-- [ ] **Task 2.** Ingestion pipeline in `pipeline/`, including exported n8n workflow JSON if you used n8n
+- [x] **Task 2.** Ingestion pipeline in `pipeline/`, including exported n8n workflow JSON if you used n8n
 - [ ] **Task 3.** Hosted dashboard and chat in `app/`, and `docs/chat_results.md` with 5 test questions and the answers
 - [ ] **Task 4.** Solution design diagram in `docs/`, as the source file and a PNG or PDF
 - [ ] No API keys in the repo or in front-end code
@@ -20,6 +20,8 @@ Create a GitHub repo from the contents of this folder and do all your work there
 ## Repo layout
 
 ```
+.github/workflows/
+  pipeline.yml       runs the tests, then the pipeline, on GitHub Actions
 data/
   incoming/          7 daily telemetry files (don't edit these)
   machine_list.csv   one row per machine
@@ -49,18 +51,52 @@ copy .env.example .env        # then set DATABASE_URL in .env
 
 `pipeline.ingest` creates the tables, loads every file in `data/incoming/` that it hasn't seen before, and rebuilds the clean tables. Each run is one transaction, so a failed run leaves the database as it was.
 
-- Files are recognised by their SHA-256 hash in `ingest_log`. Running the pipeline twice loads nothing new the second time.
+- Files are recognised by their SHA-256 hash in `ingest_log`. The first run loaded all 7 files. A second run loads nothing new: it skips them and rebuilds the same tables.
 - A file re-sent with the same name but new content replaces the earlier copy.
 - The clean tables are rebuilt from `raw_telemetry` on every run, so a change to a cleaning rule applies to all history.
 
-Output of the first run:
+### In GitHub Actions
+
+[`.github/workflows/pipeline.yml`](.github/workflows/pipeline.yml) runs the tests and then `pipeline.ingest` on every push to `main` that changes `data/`, `pipeline/`, `tests/` or `requirements.txt`. It can also be started by hand from the Actions tab. A new daily file is delivered by committing it to `data/incoming/`.
+
+- The database URL comes from the repository secret `DATABASE_URL`, never from the code.
+- If a test fails, nothing is loaded.
+- Only one load runs at a time. A push during a load waits for it to finish.
+- I used GitHub Actions rather than n8n because the files arrive in this repo, and Actions runs next to the code and its tests.
+
+### Data quality
+
+Every run ends with a data-quality summary: what it loaded, the size of each table, and one row per delivered file. The per-file rows are also saved as the `file_quality` table for the dashboard. In GitHub Actions the summary appears on the run's page. A second run over the 7 delivered files prints:
 
 ```
-loaded 2026-09-08_DailyTelemetryData.csv: 950 lines
-...
-loaded 2026-09-14_DailyTelemetryData.csv: 108 lines
-raw 5176 -> machines 31, readings 5093, machine_daily 153, driver_daily 350, rejected_rows 83
+- skipped 7 files already loaded
+- raw 5176 -> machines 31, readings 5093, machine_daily 153, driver_daily 350, rejected_rows 83, file_quality 7
 ```
+
+| source_file | lines | readings | duplicates | rejected | late_rows | day_first_dates | drivers_filled | counter_resets |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-09-08_DailyTelemetryData.csv | 950 | 936 | 14 | 0 | 0 | 0 | 11 | 0 |
+| 2026-09-09_DailyTelemetryData.csv | 979 | 957 | 22 | 0 | 3 | 0 | 15 | 2 |
+| 2026-09-10_DailyTelemetryData.csv | 987 | 973 | 14 | 0 | 0 | 0 | 11 | 0 |
+| 2026-09-11_DailyTelemetryData.csv | 939 | 926 | 13 | 0 | 0 | 939 | 14 | 0 |
+| 2026-09-12_DailyTelemetryData.csv | 816 | 802 | 12 | 2 | 0 | 0 | 8 | 0 |
+| 2026-09-13_DailyTelemetryData.csv | 397 | 392 | 5 | 0 | 0 | 0 | 5 | 0 |
+| 2026-09-14_DailyTelemetryData.csv | 108 | 107 | 1 | 0 | 0 | 0 | 2 | 0 |
+| total | 5176 | 5093 | 81 | 2 | 3 | 939 | 66 | 2 |
+
+Rejected for other reasons: 1 repeated header line, 1 wrong number of fields (truncated line)
+
+Not in machine_list.csv: FBA37633406217
+
+Listed but never reported: P57083
+
+Reported away from its assigned branch: R88897
+
+- `lines` = `readings` + `duplicates` + `rejected` for every file. A check constraint on `file_quality` enforces it.
+- `late_rows` are readings from before the day the file covers. Each file holds the day before its date.
+- `day_first_dates` are lines dated `dd/mm/yyyy`.
+- `drivers_filled` are readings whose blank driver was filled from that session's Driver Change.
+- `counter_resets` are restarts of the RunHours counter. That machine-day's run hours are a lower bound.
 
 ## Model used and why
 
@@ -78,6 +114,7 @@ erDiagram
     machines ||--o{ readings : ref_no
     machines ||--o{ machine_daily : ref_no
     machines ||--o{ driver_daily : ref_no
+    file_quality ||--|{ raw_telemetry : source_file
 
     ingest_log { text sha256 PK
                  text file_name
@@ -114,6 +151,11 @@ erDiagram
                    text ref_no PK
                    numeric run_hours
                    int safety_events "plus one column per type" }
+    file_quality { text source_file PK
+                   int lines
+                   int readings
+                   int duplicates
+                   int rejected "plus 4 repair counts" }
 ```
 
 | Table | Grain | What it's for |
@@ -125,6 +167,7 @@ erDiagram
 | `readings` | machine × time × event type | Every clean row, including the routine 30-minute updates. `is_event` and `is_safety_event` tell them apart. |
 | `machine_daily` | machine × day | Run hours and safety events per type. |
 | `driver_daily` | day × driver × machine | Run hours while logged on, and safety events per type. |
+| `file_quality` | one delivered file | Lines in, readings kept, lines rejected, and faults repaired. Feeds the dashboard's data-quality panel. |
 
 **Faults found in the files, and what the cleaning does about each.** Every one has a test in `tests/test_clean.py`.
 
@@ -136,7 +179,7 @@ erDiagram
 | 81 duplicate rows: 73 inside a file, 8 re-sent the next day | all files | One row kept per machine × time × event type, from the earliest file. The rest are rejected as "duplicate of file, line". |
 | Late rows: the 2026-09-09 file carries rows from 7 September | 2026-09-09 file | Kept. The day comes from the timestamp, not the file name. Eight are duplicates and 3 are new. |
 | Padded RefNos, ALL CAPS and double-spaced names (`ASHWIN DANIELS`, `Ridgeback  Harbour `) | all files and `machine_list.csv` | Trimmed, spaces collapsed, all-caps text put in title case, `Ridgeback ` prefix removed. |
-| 67 blank drivers after a Driver Change | all files | Filled with the driver who logged on in that power-up session. Power Up rows stay blank, because nobody is logged on yet. |
+| 67 blank drivers after a Driver Change | all files | Filled with the driver who logged on in that power-up session. Power Up rows stay blank, because nobody is logged on yet. One of the 67 lines is a duplicate, so 66 readings are filled. |
 | Rows out of time order | all files | Sorted per machine before anything is calculated. |
 | RunHours counter resets (FBA33639374813 twice on 8 September) | 2026-09-09 file | A drop of more than an hour is a reset. That interval counts 0 and the day is flagged `counter_reset`. A naive max − min would give that machine 5,508 hours in one day. |
 | 27 shift-change rows still carry the outgoing driver, with a small RunHours dip | every weekday shift change, between 14:00 and 15:00 | A dip of up to an hour counts 0. The row keeps the driver it names. See the run-time rule under Assumptions. |
@@ -154,8 +197,10 @@ erDiagram
 
 ## AI tools used
 
-- **Claude Code** (Anthropic): profiling the files, writing the cleaning code, tests, SQL and pipeline, and drafting this README. I reviewed the output, and every fault and count above was checked by running the code against the files.
+- **Claude Code** (Anthropic): profiling the files, writing the cleaning code, tests, SQL, pipeline and GitHub Actions workflow, and drafting this README. I reviewed the output, and every fault and count above was checked by running the code against the files.
 
 ## What I would do next
 
-_What you would add or change with more time._
+- **Alert when a file is missing.** The pipeline runs when a file arrives, so it can't notice one that never does. A scheduled check at 06:00 SAST would raise an alert if that morning's file isn't in.
+- **Turn the run red on a bad file.** A file that is mostly rejected still loads, and only the summary shows it. Its raw lines are kept, so fixing the rule and re-running recovers them. A limit on `rejected` per file would fail the run so that someone looks.
+- **Rebuild only the days a new file touches.** Every run rebuilds the clean tables from all of `raw_telemetry`. That takes about 10 seconds for this week's 5,176 lines, and the time grows with history.

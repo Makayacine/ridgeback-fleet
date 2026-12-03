@@ -1,0 +1,39 @@
+# Loads new telemetry files into Postgres and rebuilds the clean tables.
+# A daily file is delivered by committing it to data/incoming/.
+name: pipeline
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - data/**
+      - pipeline/**
+      - tests/**
+      - requirements.txt
+      - .github/workflows/pipeline.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline
+  cancel-in-progress: false  # a push during a load waits for it; never stop a load halfway
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Test the cleaning rules
+        run: python -m pytest
+      - name: Load new files and rebuild the clean tables
+        run: python -m pipeline.ingest
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}

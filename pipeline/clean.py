@@ -164,7 +164,28 @@ def clean(raw, machine_list):
     machines = pd.concat([listed, unlisted], ignore_index=True)
 
     return {"machines": machines, "readings": readings, "machine_daily": daily,
-            "driver_daily": driver_daily, "rejected_rows": rejected}
+            "driver_daily": driver_daily, "rejected_rows": rejected,
+            "file_quality": file_quality(raw, readings, rejected)}
+
+
+def file_quality(raw, readings, rejected):
+    """One row per delivered file: lines in, readings kept, lines rejected, and faults repaired."""
+    r = readings.merge(raw[["source_file", "source_line", "driver_name", "driver_surname"]],
+                       on=["source_file", "source_line"])
+    blank = r.driver_name.fillna("").str.strip().eq("") | r.driver_surname.fillna("").str.strip().eq("")
+    covers = pd.to_datetime(r.source_file.str[:10], errors="coerce") - pd.Timedelta(days=1)  # the day before delivery
+    dup = rejected.reason.str.startswith("duplicate of")
+    return pd.DataFrame({
+        "lines": raw.source_file.value_counts(),
+        "readings": r.source_file.value_counts(),
+        "duplicates": dup.groupby(rejected.source_file).sum(),
+        "rejected": (~dup).groupby(rejected.source_file).sum(),
+        "late_rows": (r.recorded_at < covers).groupby(r.source_file).sum(),
+        "day_first_dates": raw.date_and_time.str.match(r"\s*\d\d/\d\d/\d{4} ", na=False)
+                              .groupby(raw.source_file).sum(),
+        "drivers_filled": (blank & r.driver.notna()).groupby(r.source_file).sum(),
+        "counter_resets": r.counter_reset.groupby(r.source_file).sum(),
+    }).fillna(0).astype("int64").rename_axis("source_file").reset_index()
 
 
 def safety_counts(r, keys):

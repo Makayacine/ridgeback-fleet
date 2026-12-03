@@ -8,11 +8,13 @@ import pytest
 from pipeline.clean import read_raw, clean, run_increments
 
 DATA = Path(__file__).resolve().parents[1] / "data"
+# The 7 files delivered with the brief. The counts below are theirs, so a later delivery doesn't break them.
+DELIVERED = [DATA / "incoming" / f"2026-09-{day:02}_DailyTelemetryData.csv" for day in range(8, 15)]
 
 
 @pytest.fixture(scope="module")
 def raw():
-    return pd.DataFrame([row for p in sorted((DATA / "incoming").glob("*.csv")) for row in read_raw(p)])
+    return pd.DataFrame([row for p in DELIVERED for row in read_raw(p)])
 
 
 @pytest.fixture(scope="module")
@@ -134,3 +136,16 @@ def test_branch_is_where_the_machine_was_that_day(t):
     d = t["machine_daily"].set_index(["ref_no", "day"])
     assert d.loc[("R88897", date(2026, 9, 10)), "branch"] == "Riverside"
     assert t["machines"].set_index("ref_no").loc["R88897", "branch"] == "Northgate"
+
+
+def test_file_quality_reconciles_and_puts_each_fault_in_its_file(t):
+    q = t["file_quality"].set_index("source_file")
+    file = "2026-09-{:02}_DailyTelemetryData.csv".format
+    assert list(q.index) == [file(day) for day in range(8, 15)]
+    assert (q.lines == q.readings + q.duplicates + q.rejected).all()
+    assert q[["lines", "readings", "duplicates", "rejected"]].sum().tolist() == [5176, 5093, 81, 2]
+    assert q.rejected[q.rejected > 0].to_dict() == {file(12): 2}  # repeated header, truncated line
+    assert q.late_rows[q.late_rows > 0].to_dict() == {file(9): 3}
+    assert q.day_first_dates[q.day_first_dates > 0].to_dict() == {file(11): q.lines[file(11)]}
+    assert q.counter_resets[q.counter_resets > 0].to_dict() == {file(9): 2}
+    assert q.drivers_filled.sum() == 66  # 67 blank lines, one of them a duplicate
