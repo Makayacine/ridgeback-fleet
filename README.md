@@ -12,7 +12,7 @@ Create a GitHub repo from the contents of this folder and do all your work there
 
 - [x] **Task 1.** Cleaning code and a data model
 - [x] **Task 2.** Ingestion pipeline in `pipeline/`, including exported n8n workflow JSON if you used n8n
-- [ ] **Task 3.** Hosted dashboard and chat in `app/`, and `docs/chat_results.md` with 5 test questions and the answers
+- [x] **Task 3.** Hosted dashboard and chat in `app/`, and `docs/chat_results.md` with 5 test questions and the answers
 - [ ] **Task 4.** Solution design diagram in `docs/`, as the source file and a PNG or PDF
 - [ ] No API keys in the repo or in front-end code
 - [ ] The sections below are filled in
@@ -22,19 +22,26 @@ Create a GitHub repo from the contents of this folder and do all your work there
 ```
 .github/workflows/
   pipeline.yml       runs the tests, then the pipeline, on GitHub Actions
+.streamlit/
+  config.toml        the app's theme
+app/
+  streamlit_app.py   the dashboard and the chat
+  agent.py           the chat agent: Claude Haiku 5.5 with one read-only SQL tool
+  reader_role.sql    grants for app_reader, the read-only role the app connects as
+  requirements.txt   the app's packages
 data/
   incoming/          7 daily telemetry files (don't edit these)
   machine_list.csv   one row per machine
 docs/
   fields_glossary.md what each column means
-  chat_results.md    your chat test results (Task 3)
+  chat_results.md    5 test questions, the chat's answers, and how each was checked
 pipeline/
   clean.py           cleaning rules: raw rows in, clean tables and rejected rows out
   ingest.py          loads new files into Postgres and rebuilds the clean tables
   schema.sql         DDL for every table
 tests/
   test_clean.py      one test per fault found in the files
-app/                 your dashboard and chat (Task 3)
+  test_agent.py      the chat's SQL guards, tried against the real database
 ```
 
 ## How to run the pipeline
@@ -98,9 +105,49 @@ Reported away from its assigned branch: R88897
 - `drivers_filled` are readings whose blank driver was filled from that session's Driver Change.
 - `counter_resets` are restarts of the RunHours counter. That machine-day's run hours are a lower bound.
 
+## How to run the app
+
+The dashboard and the chat are one Streamlit app, [`app/streamlit_app.py`](app/streamlit_app.py), with two pages.
+
+- **Dashboard:** run hours per day and safety events per 100 run hours by branch, tables of drivers and machines, and a data-quality panel built from `file_quality`. The branch filter applies to everything above the panel. Each chart has a table view, and each branch keeps the same colour on every chart.
+- **Ask the data:** a chat that answers questions by writing and running SQL. Each answer shows the SQL it ran and the model that wrote it.
+
+The app reads the database as `app_reader`, a role that can only read. Create it once as the database owner, then run [`app/reader_role.sql`](app/reader_role.sql) for its grants:
+
+```sql
+create role app_reader login password '<a long random password>';
+```
+
+Put its connection string in `.env` as `READONLY_DATABASE_URL`, next to `OPENROUTER_API_KEY`. Then, from the repo root, as Streamlit Community Cloud runs it:
+
+```powershell
+.venv\Scripts\pip install -r app/requirements.txt
+.venv\Scripts\streamlit run app/streamlit_app.py
+```
+
+Once the app's packages are installed and `READONLY_DATABASE_URL` is set, `pytest` also runs `tests/test_agent.py`. The pipeline's GitHub Actions run has neither, so it skips that file.
+
+**The chat can't change anything.** The model writes the SQL, so the guards don't rely on it behaving:
+
+- `app_reader` can only SELECT. Every session it opens starts read-only, with a 5-second statement timeout.
+- The `run_sql` tool wraps each query in `select * from (...) limit 201`. A second statement or a write then fails as a syntax error, and a result stops at 200 rows.
+- A failed query goes back to the model as an error message, so it can fix the query. If the chat itself fails, the page shows only the error's type, never its message, which could contain a connection detail.
+
+### Hosting
+
+The app runs on Streamlit Community Cloud, straight from this repo: entrypoint `app/streamlit_app.py`, Python 3.13, and two secrets, `OPENROUTER_API_KEY` and `READONLY_DATABASE_URL`. Streamlit puts the secrets in the environment, so the code reads them the same way as `.env`. They never reach the browser, because the agent and the database calls run on the server.
+
+- Community Cloud installs `app/requirements.txt`, the file next to the entrypoint, not the pipeline's `requirements.txt`.
+- An app with no visitors for 12 hours goes to sleep, and the next visitor has to click a button to wake it. The database sleeps after 5 minutes idle, so the first page load after that waits about 20 seconds for it.
+
 ## Model used and why
 
-_Which model or models you used through OpenRouter, and why._
+The chat uses **Claude Haiku 5.5** (`anthropic/claude-haiku-5.5`) through OpenRouter. When a call to Haiku fails, it falls back to **Nemotron 3 Ultra** (`nvidia/nemotron-3-ultra-550b-a55b:free`), a free model.
+
+- **Why Haiku.** The job is to turn a question into correct PostgreSQL over a small, documented schema, then report the numbers plainly. That doesn't need a large model. Haiku 5.5 is fast and cheap: $0.10 per million input tokens and $0.50 per million output tokens. A test question used 4,800 to 14,300 input tokens, so it costs a fraction of a cent. Sonnet 5.5 costs 20 times as much, and is the next step if the questions get harder.
+- **Why a free fallback.** The OpenRouter key has a $100 limit, but the account behind it has no credit: `total_credits` is 0, on the free tier. Before each call, OpenRouter checks that the account could pay for the longest reply the call allows. With no cap on the reply, every call to Haiku failed with HTTP 402. The agent now caps replies at 4,096 tokens. Most calls then go through, but some are still refused, so LangChain's `ModelFallbackMiddleware` sends a failed call to the free model. In the five test questions Haiku wrote every SQL query, and the free model wrote two of the five answers. Free models are limited to 50 requests a day per account, so putting credit on the account would let Haiku answer everything.
+- **The prompt.** It includes `pipeline/schema.sql`, whose comments explain every column, and a few rules: take every number from the database, read "last week" from the latest day in the data, compare branches, machines and drivers by safety events per 100 run hours, call a day's run hours a lower bound when its counter restarted, and state only what the results show.
+- **How it did.** [`docs/chat_results.md`](docs/chat_results.md) has the five test questions, each checked against separate SQL. Four answers are correct. In the fifth, both facts asked for are right, but the model added a sentence that none of its queries supported, and it was wrong.
 
 ## Data model
 
@@ -197,10 +244,15 @@ erDiagram
 
 ## AI tools used
 
-- **Claude Code** (Anthropic): profiling the files, writing the cleaning code, tests, SQL, pipeline and GitHub Actions workflow, and drafting this README. I reviewed the output, and every fault and count above was checked by running the code against the files.
+- **Claude Code** (Anthropic): profiling the files, writing the cleaning code, tests, SQL, pipeline, GitHub Actions workflow, Streamlit app and chat agent, checking the chat's answers, and drafting this README and `docs/chat_results.md`. I reviewed the output, and every fault and count above was checked by running the code against the files.
+- **Claude Haiku 5.5 and Nemotron 3 Ultra**, through OpenRouter, answer the questions in the app's chat. See [Model used and why](#model-used-and-why).
 
 ## What I would do next
 
 - **Alert when a file is missing.** The pipeline runs when a file arrives, so it can't notice one that never does. A scheduled check at 06:00 SAST would raise an alert if that morning's file isn't in.
 - **Turn the run red on a bad file.** A file that is mostly rejected still loads, and only the summary shows it. Its raw lines are kept, so fixing the rule and re-running recovers them. A limit on `rejected` per file would fail the run so that someone looks.
 - **Rebuild only the days a new file touches.** Every run rebuilds the clean tables from all of `raw_telemetry`. That takes about 10 seconds for this week's 5,176 lines, and the time grows with history.
+- **Check each chat answer against its own results before showing it.** In test question 5 the model added a sentence that none of its queries supported, and it was wrong. A second, cheap model call that compares each number and claim in the draft with the query results would catch that.
+- **Tell the model the data's date range.** In question 2 it guessed 2025 before finding that the data is from 2026. Putting the first and last day in the prompt saves a query and a wrong guess.
+- **Put credit on the OpenRouter account.** Haiku would then answer every question, instead of passing some to a free model that allows 50 requests a day.
+- **Add a login.** Anyone with the app's link can use the chat. Streamlit's built-in login (`st.login`) would limit it to Ridgeback staff.
