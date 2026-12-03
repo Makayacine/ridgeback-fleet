@@ -150,7 +150,7 @@ def clean(raw, machine_list):
     listed = pd.DataFrame({
         "ref_no": machine_list["RefNo."].str.strip().str.upper(),
         "branch": tidy(machine_list["BranchName"]),
-        "machine_type": tidy(machine_list["MachineType"]),
+        "machine_type": machine_list["MachineType"].str.strip(),  # not tidy(): PPT is an acronym
         "in_machine_list": True,
     })
     seen = r[~r.ref_no.isin(listed.ref_no)].groupby("ref_no").branch.agg(lambda b: b.mode()[0])

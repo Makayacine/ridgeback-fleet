@@ -83,6 +83,7 @@ def test_names_and_codes_are_normalised(t):
     assert not r.driver.dropna().str.contains("  ").any()
     assert {"P24799", "P31694"} <= set(m.ref_no)
     assert m.ref_no.str.strip().eq(m.ref_no).all()
+    assert set(m.machine_type) == {"Forklift", "Reach Truck", "PPT"}  # an acronym, not a shouted name
 
 
 def test_blank_drivers_after_log_on_are_filled(t):
