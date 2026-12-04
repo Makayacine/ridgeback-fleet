@@ -1,0 +1,39 @@
+---
+title: "Ridgeback fleet data: solution design"
+config:
+  theme: neutral
+  flowchart:
+    wrappingWidth: 340
+---
+%% Source of solution_design.png. To change it, edit this file and re-render it, for example at https://mermaid.live
+flowchart TB
+    repo["<b>GitHub repo</b><br/>data/incoming/: one telemetry CSV a day<br/>data/machine_list.csv: one row per machine"]
+
+    subgraph GHA["GitHub Actions: pipeline workflow"]
+        direction LR
+        tests["<b>1. pytest</b><br/>a test for each data fault"]
+        ingest["<b>2. pipeline.ingest</b><br/>skips files already loaded (SHA-256)<br/>keeps every new line as raw text<br/>cleans, dedupes and rejects bad rows<br/>rebuilds the clean tables in one transaction<br/>writes a data-quality summary to the run page"]
+        tests --> ingest
+    end
+
+    subgraph NEON["Neon Postgres, AWS us-east-1"]
+        direction LR
+        raw[("<b>Raw layer</b>, kept<br/>ingest_log, raw_telemetry")]
+        clean[("<b>Clean layer</b>, rebuilt each run<br/>machines, readings, machine_daily,<br/>driver_daily, rejected_rows, file_quality")]
+        raw --> clean
+    end
+
+    subgraph ST["Streamlit Community Cloud: app/streamlit_app.py"]
+        direction TB
+        dash["<b>Dashboard</b><br/>KPIs, charts, tables<br/>and a data-quality panel<br/>(data cached 10 minutes)"]
+        chat["<b>Ask the data</b><br/>LangChain agent with one run_sql tool:<br/>one SELECT, read-only,<br/>5 s timeout, 200 rows"]
+    end
+
+    user(("Ridgeback<br/>team"))
+    llm["<b>OpenRouter</b><br/>Claude Haiku 5.5<br/>free Nemotron as fallback"]
+
+    repo -->|"push to main"| GHA
+    GHA -->|"owner role<br/>DATABASE_URL<br/>(GitHub Actions secret)"| NEON
+    NEON -->|"app_reader, SELECT only<br/>READONLY_DATABASE_URL (Streamlit secret)"| ST
+    ST <-->|"browser"| user
+    ST <-->|"OPENROUTER_API_KEY<br/>server side only"| llm

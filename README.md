@@ -6,14 +6,14 @@ Create a GitHub repo from the contents of this folder and do all your work there
 | --- | --- |
 | Live app | https://ridgeback-fleet.streamlit.app |
 | Walkthrough video | |
-| Solution design diagram | `docs/...` |
+| Solution design diagram | [docs/solution_design.png](docs/solution_design.png), from the Mermaid source [docs/solution_design.mmd](docs/solution_design.mmd) |
 
 ## Checklist
 
 - [x] **Task 1.** Cleaning code and a data model
 - [x] **Task 2.** Ingestion pipeline in `pipeline/`, including exported n8n workflow JSON if you used n8n
 - [x] **Task 3.** Hosted dashboard and chat in `app/`, and `docs/chat_results.md` with 5 test questions and the answers
-- [ ] **Task 4.** Solution design diagram in `docs/`, as the source file and a PNG or PDF
+- [x] **Task 4.** Solution design diagram in `docs/`, as the source file and a PNG or PDF
 - [ ] No API keys in the repo or in front-end code
 - [ ] The sections below are filled in
 
@@ -35,6 +35,8 @@ data/
 docs/
   fields_glossary.md what each column means
   chat_results.md    5 test questions, the chat's answers, and how each was checked
+  solution_design.mmd the solution design diagram's Mermaid source
+  solution_design.png the diagram, rendered from it
 pipeline/
   clean.py           cleaning rules: raw rows in, clean tables and rejected rows out
   ingest.py          loads new files into Postgres and rebuilds the clean tables
@@ -244,7 +246,7 @@ erDiagram
 
 ## AI tools used
 
-- **Claude Code** (Anthropic): profiling the files, writing the cleaning code, tests, SQL, pipeline, GitHub Actions workflow, Streamlit app and chat agent, checking the chat's answers, and drafting this README and `docs/chat_results.md`. I reviewed the output, and every fault and count above was checked by running the code against the files.
+- **Claude Code** (Anthropic): profiling the files, writing the cleaning code, tests, SQL, pipeline, GitHub Actions workflow, Streamlit app and chat agent, checking the chat's answers, and drafting this README, `docs/chat_results.md` and the solution design diagram. I reviewed the output, and every fault and count above was checked by running the code against the files.
 - **Claude Haiku 5.5 and Nemotron 3 Ultra**, through OpenRouter, answer the questions in the app's chat. See [Model used and why](#model-used-and-why).
 
 ## What I would do next
