@@ -4,7 +4,7 @@ Create a GitHub repo from the contents of this folder and do all your work there
 
 | Item | Link |
 | --- | --- |
-| Live app | |
+| Live app | https://ridgeback-fleet.streamlit.app |
 | Walkthrough video | |
 | Solution design diagram | `docs/...` |
 
