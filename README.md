@@ -14,8 +14,8 @@ Create a GitHub repo from the contents of this folder and do all your work there
 - [x] **Task 2.** Ingestion pipeline in `pipeline/`, including exported n8n workflow JSON if you used n8n
 - [x] **Task 3.** Hosted dashboard and chat in `app/`, and `docs/chat_results.md` with 5 test questions and the answers
 - [x] **Task 4.** Solution design diagram in `docs/`, as the source file and a PNG or PDF
-- [ ] No API keys in the repo or in front-end code
-- [ ] The sections below are filled in
+- [x] No API keys in the repo or in front-end code
+- [x] The sections below are filled in
 
 ## Repo layout
 
