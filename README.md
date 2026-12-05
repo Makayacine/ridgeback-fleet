@@ -5,7 +5,7 @@ Create a GitHub repo from the contents of this folder and do all your work there
 | Item | Link |
 | --- | --- |
 | Live app | https://ridgeback-fleet.streamlit.app |
-| Walkthrough video | |
+| Walkthrough video | https://youtu.be/j6w1HMpzJp8 |
 | Solution design diagram | [docs/solution_design.png](docs/solution_design.png), from the Mermaid source [docs/solution_design.mmd](docs/solution_design.mmd) |
 
 ## Checklist
